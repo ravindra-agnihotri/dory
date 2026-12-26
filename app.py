@@ -26,6 +26,9 @@ import shutil
 import threading
 import time
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request, urlopen
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -63,6 +66,8 @@ CLOUDINARY_FOLDER = _folder_env("CLOUDINARY_FOLDER", "dorys-bakehouse")
 # The Gallery page shows every photo in this Cloudinary folder. Set CLOUDINARY_GALLERY_FOLDER
 # to use a folder you already have (e.g. "dory-gallery"); otherwise it's "<CLOUDINARY_FOLDER>/gallery".
 GALLERY_FOLDER = _folder_env("CLOUDINARY_GALLERY_FOLDER") or f"{CLOUDINARY_FOLDER}/gallery"
+INSTAGRAM_ACCESS_TOKEN = os.environ.get("INSTAGRAM_ACCESS_TOKEN", "").strip()
+INSTAGRAM_GRAPH_VERSION = os.environ.get("INSTAGRAM_GRAPH_VERSION", "v27.0").strip()
 MAX_UPLOAD_MB = 12
 MAX_IMAGE_PX = 1800
 KEEP_HISTORY = 30
@@ -488,6 +493,152 @@ def upload():
 def too_big(_):
     return jsonify(error=f"That upload is too large. Keep each batch under {MAX_UPLOAD_MB} MB."), 413
 
+
+
+# ------------------------------------------------ Instagram gallery import
+def _instagram_graph_get(path, params=None):
+    """Read Instagram Professional Account media through Meta's Instagram Login API."""
+    if not INSTAGRAM_ACCESS_TOKEN:
+        raise RuntimeError("Instagram import is not configured. Add INSTAGRAM_ACCESS_TOKEN to the server environment.")
+    if not re.fullmatch(r"v\d+\.\d+", INSTAGRAM_GRAPH_VERSION):
+        raise RuntimeError("INSTAGRAM_GRAPH_VERSION must look like v27.0.")
+    query_params = dict(params or {})
+    query_params["access_token"] = INSTAGRAM_ACCESS_TOKEN
+    query = urlencode(query_params)
+    url = (f"https://graph.instagram.com/{INSTAGRAM_GRAPH_VERSION}/"
+           f"{path.lstrip('/')}?{query}")
+    req = Request(url, headers={"User-Agent": "DorysBakehouseGalleryImporter/1.0"})
+    try:
+        with urlopen(req, timeout=25) as response:
+            raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise RuntimeError("Instagram returned an unexpectedly large response.")
+        payload = json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        try:
+            payload = json.loads(exc.read(64_000).decode("utf-8"))
+            message = (payload.get("error") or {}).get("message") or "Instagram API request failed."
+        except Exception:
+            message = "Instagram API request failed. Check the access token and permissions."
+        raise RuntimeError(message[:300]) from None
+    except (URLError, TimeoutError, ValueError):
+        raise RuntimeError("Could not reach Instagram. Check the server's outbound network access and try again.") from None
+    if isinstance(payload, dict) and payload.get("error"):
+        message = (payload.get("error") or {}).get("message") or "Instagram API request failed."
+        raise RuntimeError(str(message)[:300])
+    return payload
+
+
+def _instagram_image_items():
+    """Return image posts and image children from the latest 50 Instagram posts."""
+    profile = _instagram_graph_get("me", {"fields": "user_id,username"})
+    # Instagram Login wraps /me fields in a one-item data array.
+    profile_rows = profile.get("data") or []
+    if isinstance(profile_rows, list) and profile_rows:
+        profile = profile_rows[0]
+    user_id = str(profile.get("user_id") or profile.get("id") or "")
+    if not user_id:
+        raise RuntimeError("Instagram did not return an account ID. Check the Instagram Login permissions.")
+    page = _instagram_graph_get(
+        f"{user_id}/media",
+        {
+            # caption is Facebook Login only; Instagram Login provides these media fields.
+            "fields": "id,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
+            "limit": "50",
+        },
+    )
+    items = []
+    for post in page.get("data", []):
+        permalink = str(post.get("permalink") or "")
+        created = str(post.get("timestamp") or "")
+        media_type = post.get("media_type")
+        if media_type == "IMAGE" and post.get("media_url"):
+            items.append({
+                "id": str(post["id"]), "media_url": str(post["media_url"]),
+                "caption": "", "permalink": permalink, "timestamp": created,
+            })
+        elif media_type == "CAROUSEL_ALBUM":
+            children = (post.get("children") or {}).get("data") or []
+            for index, child in enumerate(children, start=1):
+                if child.get("media_type") == "IMAGE" and child.get("media_url"):
+                    items.append({
+                        "id": str(child["id"]), "media_url": str(child["media_url"]),
+                        "caption": "", "permalink": permalink, "timestamp": created,
+                        "carousel_index": index,
+                    })
+    items.sort(key=lambda item: item.get("timestamp", ""), reverse=True)
+    return profile, items[:60]
+
+
+@app.get("/api/instagram/media")
+@admin_required
+def instagram_media_list():
+    if not USE_CLOUDINARY:
+        return jsonify(error="Instagram import requires Cloudinary storage. Configure CLOUDINARY_URL first."), 503
+    try:
+        profile, items = _instagram_image_items()
+    except RuntimeError as exc:
+        message = str(exc)
+        status = 503 if "not configured" in message.lower() else 502
+        return jsonify(error=message), status
+    return jsonify(username=profile.get("username", ""), items=items)
+
+
+@app.post("/api/instagram/import")
+@admin_required
+def instagram_media_import():
+    if not USE_CLOUDINARY:
+        return jsonify(error="Instagram import requires Cloudinary storage. Configure CLOUDINARY_URL first."), 503
+    body = request.get_json(silent=True) or {}
+    media_ids = body.get("mediaIds")
+    if not isinstance(media_ids, list) or not media_ids:
+        return jsonify(error="Choose at least one Instagram photo to import."), 400
+    media_ids = list(dict.fromkeys(str(value) for value in media_ids if isinstance(value, (str, int))))
+    if not media_ids or len(media_ids) > 20:
+        return jsonify(error="Choose between 1 and 20 photos per import."), 400
+    try:
+        _, items = _instagram_image_items()
+        by_id = {item["id"]: item for item in items}
+        results, failures = [], []
+        existing_ids = {asset["id"] for asset in cloud_gallery(refresh=True)}
+        for media_id in media_ids:
+            item = by_id.get(media_id)
+            if not item:
+                failures.append({"id": media_id, "error": "This photo is no longer in the latest Instagram media list. Refresh and try again."})
+                continue
+            parsed = urlparse(item["media_url"])
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme != "https" or not (host.endswith(".cdninstagram.com") or host.endswith(".fbcdn.net")):
+                failures.append({"id": media_id, "error": "Instagram returned an unexpected image host; it was not imported."})
+                continue
+            caption = "Instagram photo"
+            if item.get("carousel_index"):
+                caption = f"Instagram photo {item['carousel_index']}"
+            context = {"caption": caption[:220]}
+
+            instagram_public_id = f"instagram-{media_id}"
+            if instagram_public_id in existing_ids or any(
+                asset_id.endswith("/" + instagram_public_id) for asset_id in existing_ids
+            ):
+                failures.append({"id": media_id, "error": "This Instagram photo is already in the website gallery."})
+                continue
+            try:
+                uploaded = cloudinary.uploader.upload(
+                    item["media_url"],
+                    folder=GALLERY_FOLDER,
+                    public_id=instagram_public_id,
+                    overwrite=False,
+                    context=context,
+                )
+                results.append({"id": media_id, "src": delivery_url(uploaded["secure_url"])})
+                existing_ids.add(instagram_public_id)
+            except Exception as exc:
+                failures.append({"id": media_id, "error": f"Cloudinary upload failed ({type(exc).__name__})."})
+        _gallery_cache["at"] = 0
+        refresh_content_cache()
+        return jsonify(imported=len(results), failed=len(failures), results=results, errors=failures)
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 502
 
 # --------------------------------------------- gallery = Cloudinary folder
 GALLERY_CACHE_SECONDS = 300  # photos added in Cloudinary appear within 5 minutes; keeps API usage low

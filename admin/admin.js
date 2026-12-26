@@ -394,6 +394,81 @@
     return zone;
   }
 
+
+  function instagramImportPanel(refreshGallery) {
+    var panel = h("div", { class: "card ig-import" }, [
+      h("h3", { text: "Import photos from Instagram" }),
+      h("p", { class: "help", text: "Load the latest image posts from the connected Dorys Business or Creator account. Captions aren't exposed by Instagram Login, so each preview links to its original post." })
+    ]);
+    var status = h("p", { class: "muted", text: "Instagram connection is required on the server. Your access token stays in environment variables." });
+    var list = h("div", { class: "ig-import-grid" });
+    var load = h("button", { class: "btn soft", type: "button", text: "Load latest Instagram photos" });
+    var importBtn = h("button", { class: "btn", type: "button", text: "Import selected photos", disabled: true });
+    var permission = h("label", { class: "ig-import-confirm" }, [
+      h("input", { type: "checkbox" }),
+      " I confirm Dorys Bakes owns or has permission to reuse the selected photos on its website."
+    ]);
+    var items = [];
+    var checks = [];
+    function updateImportState() {
+      var selected = checks.filter(function (x) { return x.input.checked; });
+      importBtn.disabled = selected.length === 0 || !permission.querySelector("input").checked;
+      importBtn.textContent = selected.length ? "Import " + selected.length + " selected photo" + (selected.length === 1 ? "" : "s") : "Import selected photos";
+    }
+    function draw(rows, username) {
+      list.innerHTML = "";
+      checks = [];
+      items = rows || [];
+      status.textContent = items.length
+        ? "Loaded " + items.length + " image" + (items.length === 1 ? "" : "s") + (username ? " from @" + username : "") + ". Videos and Reels are skipped. Select up to 20 photos per import."
+        : "No importable image posts were found in the latest 50 posts.";
+      items.forEach(function (item) {
+        var input = h("input", { type: "checkbox" });
+        input.addEventListener("change", updateImportState);
+        var img = h("img", { src: item.media_url, alt: (item.caption || "Instagram cake photo").slice(0, 140), loading: "lazy" });
+        var caption = h("p", { class: "ig-caption", text: (item.caption || "Instagram photo").slice(0, 180) });
+        var original = item.permalink
+          ? h("a", { href: item.permalink, target: "_blank", rel: "noopener noreferrer", class: "ig-original", text: "View original post" })
+          : h("span", { class: "ig-caption", text: "Instagram photo" });
+        var meta = h("small", { text: item.timestamp ? new Date(item.timestamp).toLocaleDateString() : "" });
+        var head = h("label", { class: "ig-photo-select" }, [input, " Select"]);
+        var card = h("div", { class: "ig-photo" }, [img, h("div", { class: "ig-photo-body" }, [head, caption, original, meta])]);
+        list.appendChild(card);
+        checks.push({ id: item.id, input: input });
+      });
+      updateImportState();
+    }
+    load.addEventListener("click", function () {
+      load.disabled = true; status.textContent = "Loading photos from Instagram…";
+      api("GET", "/api/instagram/media").then(function (result) {
+        draw(result.items, result.username);
+      }).catch(function (e) {
+        status.textContent = e.message;
+        toast(e.message, true);
+      }).then(function () { load.disabled = false; });
+    });
+    permission.querySelector("input").addEventListener("change", updateImportState);
+    importBtn.addEventListener("click", function () {
+      var selected = checks.filter(function (x) { return x.input.checked; }).map(function (x) { return x.id; });
+      if (!selected.length || selected.length > 20 || !permission.querySelector("input").checked) return;
+      importBtn.disabled = true; status.textContent = "Copying selected photos to Cloudinary…";
+      api("POST", "/api/instagram/import", { mediaIds: selected }).then(function (result) {
+        var msg = result.imported + " photo" + (result.imported === 1 ? "" : "s") + " imported.";
+        if (result.failed) msg += " " + result.failed + " could not be imported.";
+        toast(msg, !!result.failed);
+        status.textContent = msg;
+        return refreshGallery();
+      }).catch(function (e) {
+        status.textContent = e.message; toast(e.message, true);
+      }).then(updateImportState);
+    });
+    panel.appendChild(status);
+    panel.appendChild(h("div", { class: "ig-import-actions" }, [load, importBtn]));
+    panel.appendChild(permission);
+    panel.appendChild(list);
+    return panel;
+  }
+
   /* Gallery = the Cloudinary folder. Changes here apply immediately (no Save needed). */
   function cloudGalleryEditor(root, j) {
     var grid = h("div", { class: "gallery-grid" });
@@ -431,6 +506,7 @@
         .then(function () { z.classList.remove("uploading"); });
     }, "Photos go to the Cloudinary folder " + j.folder + ". You can also add photos straight to that folder in Cloudinary; they appear on the site within 5 minutes.");
     draw(j.items);
+    root.appendChild(instagramImportPanel(refresh));
     root.appendChild(h("div", { class: "card" }, [count, grid, zone,
       h("p", { style: "margin:14px 0 0" }, [h("button", { class: "btn soft", type: "button", onclick: function () { refresh().then(function () { toast("Gallery refreshed."); }); } }, ["Refresh from Cloudinary"])])]));
   }

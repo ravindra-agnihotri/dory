@@ -131,3 +131,18 @@ input:focus, textarea:focus { outline: none; border-color: var(--plum); box-shad
 .review-pending .quote { margin: 0 0 6px; font-style: italic; max-width: 60ch; }
 .review-pending > div:first-child { flex: 1; min-width: 240px; }
 .field select { width: 100%; font: inherit; padding: 10px 12px; border: 1.5px solid #D9CCD2; border-radius: 10px; background: #fff; }
+
+
+/* Instagram media importer */
+.ig-import { margin-bottom: 16px; }
+.ig-import h3 { margin: 0 0 6px; }
+.ig-import-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.ig-import-confirm { display: flex; align-items: flex-start; gap: 8px; font-size: .88rem; color: var(--muted); margin: 12px 0; }
+.ig-import-confirm input { margin-top: 3px; }
+.ig-import-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+.ig-photo { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
+.ig-photo img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; background: var(--bg); }
+.ig-photo-body { padding: 9px; }
+.ig-photo-select { display: flex; gap: 6px; align-items: center; font-size: .85rem; }
+.ig-caption { font-size: .82rem; line-height: 1.35; margin: 6px 0; overflow-wrap: anywhere; }
+.ig-photo small { color: var(--muted); }
