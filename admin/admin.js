@@ -398,7 +398,7 @@
   function instagramImportPanel(refreshGallery) {
     var panel = h("div", { class: "card ig-import" }, [
       h("h3", { text: "Import photos from Instagram" }),
-      h("p", { class: "help", text: "Load the latest image posts from the connected Dorys Business or Creator account. Select the photos you want to copy into the website gallery." })
+      h("p", { class: "help", text: "Load the latest image posts from the connected Dorys Business or Creator account. Captions aren't exposed by Instagram Login, so each preview links to its original post." })
     ]);
     var status = h("p", { class: "muted", text: "Instagram connection is required on the server. Your access token stays in environment variables." });
     var list = h("div", { class: "ig-import-grid" });
@@ -426,10 +426,12 @@
         var input = h("input", { type: "checkbox" });
         input.addEventListener("change", updateImportState);
         var img = h("img", { src: item.media_url, alt: (item.caption || "Instagram cake photo").slice(0, 140), loading: "lazy" });
-        var caption = h("p", { class: "ig-caption", text: (item.caption || "Instagram photo").slice(0, 120) });
+        var original = item.permalink
+          ? h("a", { href: item.permalink, target: "_blank", rel: "noopener noreferrer", class: "ig-original", text: "View original post" })
+          : h("span", { class: "ig-caption", text: "Instagram photo" });
         var meta = h("small", { text: item.timestamp ? new Date(item.timestamp).toLocaleDateString() : "" });
         var head = h("label", { class: "ig-photo-select" }, [input, " Select"]);
-        var card = h("div", { class: "ig-photo" }, [img, h("div", { class: "ig-photo-body" }, [head, caption, meta])]);
+        var card = h("div", { class: "ig-photo" }, [img, h("div", { class: "ig-photo-body" }, [head, original, meta])]);
         list.appendChild(card);
         checks.push({ id: item.id, input: input });
       });
