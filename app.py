@@ -502,13 +502,12 @@ def _instagram_graph_get(path, params=None):
         raise RuntimeError("Instagram import is not configured. Add INSTAGRAM_ACCESS_TOKEN to the server environment.")
     if not re.fullmatch(r"v\d+\.\d+", INSTAGRAM_GRAPH_VERSION):
         raise RuntimeError("INSTAGRAM_GRAPH_VERSION must look like v27.0.")
-    query = urlencode(dict(params or {}))
+    query_params = dict(params or {})
+    query_params["access_token"] = INSTAGRAM_ACCESS_TOKEN
+    query = urlencode(query_params)
     url = (f"https://graph.instagram.com/{INSTAGRAM_GRAPH_VERSION}/"
            f"{path.lstrip('/')}?{query}")
-    req = Request(url, headers={
-        "User-Agent": "DorysBakehouseGalleryImporter/1.0",
-        "Authorization": f"Bearer {INSTAGRAM_ACCESS_TOKEN}",
-    })
+    req = Request(url, headers={"User-Agent": "DorysBakehouseGalleryImporter/1.0"})
     try:
         with urlopen(req, timeout=25) as response:
             raw = response.read(2_000_001)
@@ -532,18 +531,18 @@ def _instagram_graph_get(path, params=None):
 
 def _instagram_image_items():
     """Return image posts and image children from the latest 50 Instagram posts."""
-    profile = _instagram_graph_get("me", {"fields": "id,username"})
+    profile = _instagram_graph_get("me", {"fields": "user_id,username"})
     # Instagram Login wraps /me fields in a one-item data array.
     profile_rows = profile.get("data") or []
     if isinstance(profile_rows, list) and profile_rows:
         profile = profile_rows[0]
-    user_id = str(profile.get("id") or profile.get("user_id") or "")
+    user_id = str(profile.get("user_id") or profile.get("id") or "")
     if not user_id:
         raise RuntimeError("Instagram did not return an account ID. Check the Instagram Login permissions.")
     page = _instagram_graph_get(
         f"{user_id}/media",
         {
-            # Caption is not available with Instagram Login. Use supported fields and let admins add gallery captions.
+            # caption is Facebook Login only; Instagram Login provides these media fields.
             "fields": "id,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
             "limit": "50",
         },
@@ -556,7 +555,7 @@ def _instagram_image_items():
         if media_type == "IMAGE" and post.get("media_url"):
             items.append({
                 "id": str(post["id"]), "media_url": str(post["media_url"]),
-                "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
+                "caption": "", "permalink": permalink, "timestamp": created,
             })
         elif media_type == "CAROUSEL_ALBUM":
             children = (post.get("children") or {}).get("data") or []
@@ -564,7 +563,7 @@ def _instagram_image_items():
                 if child.get("media_type") == "IMAGE" and child.get("media_url"):
                     items.append({
                         "id": str(child["id"]), "media_url": str(child["media_url"]),
-                        "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
+                        "caption": "", "permalink": permalink, "timestamp": created,
                         "carousel_index": index,
                     })
     items.sort(key=lambda item: item.get("timestamp", ""), reverse=True)
@@ -612,11 +611,10 @@ def instagram_media_import():
             if parsed.scheme != "https" or not (host.endswith(".cdninstagram.com") or host.endswith(".fbcdn.net")):
                 failures.append({"id": media_id, "error": "Instagram returned an unexpected image host; it was not imported."})
                 continue
-            caption = item.get("caption", "").strip()
+            caption = "Instagram photo"
             if item.get("carousel_index"):
-                caption = f"{caption} · Image {item['carousel_index']}".strip(" ·")
-            # Cloudinary contextual metadata has a 255-character limit per asset.
-            context = {"caption": caption[:220]} if caption else {"caption": "Instagram photo"}
+                caption = f"Instagram photo {item['carousel_index']}"
+            context = {"caption": caption[:220]}
 
             instagram_public_id = f"instagram-{media_id}"
             if instagram_public_id in existing_ids or any(
