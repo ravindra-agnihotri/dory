@@ -530,19 +530,19 @@ def _instagram_graph_get(path, params=None):
 
 def _instagram_image_items():
     """Return image posts and image children from the latest 50 Instagram posts."""
-    profile = _instagram_graph_get("me", {"fields": "user_id,username"})
+    profile = _instagram_graph_get("me", {"fields": "id,username"})
     # Instagram Login wraps /me fields in a one-item data array.
     profile_rows = profile.get("data") or []
     if isinstance(profile_rows, list) and profile_rows:
         profile = profile_rows[0]
-    user_id = str(profile.get("user_id") or profile.get("id") or "")
+    user_id = str(profile.get("id") or profile.get("user_id") or "")
     if not user_id:
         raise RuntimeError("Instagram did not return an account ID. Check the Instagram Login permissions.")
     page = _instagram_graph_get(
         f"{user_id}/media",
         {
-            # caption is not available with Instagram Login; preserve the original post link instead.
-            "fields": "id,caption,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
+            # Caption is not available with Instagram Login. Use supported fields and let admins add gallery captions.
+            "fields": "id,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
             "limit": "50",
         },
     )
@@ -554,7 +554,7 @@ def _instagram_image_items():
         if media_type == "IMAGE" and post.get("media_url"):
             items.append({
                 "id": str(post["id"]), "media_url": str(post["media_url"]),
-                "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
+                "caption": "", "permalink": permalink, "timestamp": created,
             })
         elif media_type == "CAROUSEL_ALBUM":
             children = (post.get("children") or {}).get("data") or []
