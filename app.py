@@ -542,7 +542,7 @@ def _instagram_image_items():
         f"{user_id}/media",
         {
             # caption is not available with Instagram Login; preserve the original post link instead.
-            "fields": "id,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
+            "fields": "id,caption,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}",
             "limit": "50",
         },
     )
@@ -554,7 +554,7 @@ def _instagram_image_items():
         if media_type == "IMAGE" and post.get("media_url"):
             items.append({
                 "id": str(post["id"]), "media_url": str(post["media_url"]),
-                "caption": "", "permalink": permalink, "timestamp": created,
+                "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
             })
         elif media_type == "CAROUSEL_ALBUM":
             children = (post.get("children") or {}).get("data") or []
@@ -562,7 +562,7 @@ def _instagram_image_items():
                 if child.get("media_type") == "IMAGE" and child.get("media_url"):
                     items.append({
                         "id": str(child["id"]), "media_url": str(child["media_url"]),
-                        "caption": "", "permalink": permalink, "timestamp": created,
+                        "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
                         "carousel_index": index,
                     })
     items.sort(key=lambda item: item.get("timestamp", ""), reverse=True)
@@ -609,15 +609,21 @@ def instagram_media_import():
             if parsed.scheme != "https" or not (host.endswith(".cdninstagram.com") or host.endswith(".fbcdn.net")):
                 failures.append({"id": media_id, "error": "Instagram returned an unexpected image host; it was not imported."})
                 continue
-            caption = f"Instagram photo {item['carousel_index']}" if item.get("carousel_index") else "Instagram photo"
-            context = {"caption": caption[:240], "source": "instagram"}
-            if item.get("permalink"):
-                context["instagram_url"] = item["permalink"][:240]
+            caption = item.get("caption", "").strip()
+            if item.get("carousel_index"):
+                caption = f"{caption} · Image {item['carousel_index']}".strip(" ·")
+            # Cloudinary contextual metadata has a 255-character limit per asset.
+            context = {"caption": caption[:220]} if caption else {"caption": "Instagram photo"}
+
+            public_id = f"{GALLERY_FOLDER}/instagram-{media_id}"
+            if any(asset["id"] == public_id for asset in cloud_gallery(refresh=True)):
+                failures.append({"id": media_id, "error": "This Instagram photo is already in the website gallery."})
+                continue
             try:
                 uploaded = cloudinary.uploader.upload(
                     item["media_url"],
                     folder=GALLERY_FOLDER,
-                    public_id=f"instagram-{media_id}-{uuid.uuid4().hex[:8]}",
+                    public_id=f"instagram-{media_id}",
                     overwrite=False,
                     context=context,
                 )
