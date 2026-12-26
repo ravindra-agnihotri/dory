@@ -178,7 +178,7 @@ If you change how `site.js` renders one of those blocks, change `ssr.py` to matc
 
 ## Import photos from Instagram
 
-The admin Gallery includes an **Import photos from Instagram** panel. It reads the most recent 50 posts from an Instagram Professional account, previews image posts and image slides from carousels, links back to the original posts, and copies selected images into the existing Cloudinary gallery. Instagram Login does not expose post captions through this API. Videos and Reels are not imported. The import is capped at 20 selected images per operation.
+The admin Gallery includes an **Import photos from Instagram** panel. It reads the most recent 50 posts from an Instagram Professional account, previews image posts and image slides from carousels, links back to the original posts, and copies selected images into the existing Cloudinary gallery. Captions are displayed in the selection preview and shortened when saved as Cloudinary context. Videos and Reels are not imported. The import is capped at 20 selected images per operation.
 
 1. Use an Instagram **Business or Creator** account and configure Meta's Instagram API with Instagram Login for that account. Grant the `instagram_business_basic` permission.
 2. Add `INSTAGRAM_ACCESS_TOKEN` to the deployment's server-side environment variables. Optionally set `INSTAGRAM_GRAPH_VERSION` (default `v27.0`). Never put the token in frontend code, Git, or a committed `.env` file.
