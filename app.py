@@ -502,11 +502,13 @@ def _instagram_graph_get(path, params=None):
         raise RuntimeError("Instagram import is not configured. Add INSTAGRAM_ACCESS_TOKEN to the server environment.")
     if not re.fullmatch(r"v\d+\.\d+", INSTAGRAM_GRAPH_VERSION):
         raise RuntimeError("INSTAGRAM_GRAPH_VERSION must look like v27.0.")
-    query = dict(params or {})
-    query["access_token"] = INSTAGRAM_ACCESS_TOKEN
+    query = urlencode(dict(params or {}))
     url = (f"https://graph.instagram.com/{INSTAGRAM_GRAPH_VERSION}/"
-           f"{path.lstrip('/')}?{urlencode(query)}")
-    req = Request(url, headers={"User-Agent": "DorysBakehouseGalleryImporter/1.0"})
+           f"{path.lstrip('/')}?{query}")
+    req = Request(url, headers={
+        "User-Agent": "DorysBakehouseGalleryImporter/1.0",
+        "Authorization": f"Bearer {INSTAGRAM_ACCESS_TOKEN}",
+    })
     try:
         with urlopen(req, timeout=25) as response:
             raw = response.read(2_000_001)
@@ -554,7 +556,7 @@ def _instagram_image_items():
         if media_type == "IMAGE" and post.get("media_url"):
             items.append({
                 "id": str(post["id"]), "media_url": str(post["media_url"]),
-                "caption": "", "permalink": permalink, "timestamp": created,
+                "caption": str(post.get("caption") or ""), "permalink": permalink, "timestamp": created,
             })
         elif media_type == "CAROUSEL_ALBUM":
             children = (post.get("children") or {}).get("data") or []
@@ -599,6 +601,7 @@ def instagram_media_import():
         _, items = _instagram_image_items()
         by_id = {item["id"]: item for item in items}
         results, failures = [], []
+        existing_ids = {asset["id"] for asset in cloud_gallery(refresh=True)}
         for media_id in media_ids:
             item = by_id.get(media_id)
             if not item:
@@ -616,8 +619,9 @@ def instagram_media_import():
             context = {"caption": caption[:220]} if caption else {"caption": "Instagram photo"}
 
             instagram_public_id = f"instagram-{media_id}"
-            if any(asset["id"] == instagram_public_id or asset["id"].endswith("/" + instagram_public_id)
-                   for asset in cloud_gallery(refresh=True)):
+            if instagram_public_id in existing_ids or any(
+                asset_id.endswith("/" + instagram_public_id) for asset_id in existing_ids
+            ):
                 failures.append({"id": media_id, "error": "This Instagram photo is already in the website gallery."})
                 continue
             try:
@@ -629,6 +633,7 @@ def instagram_media_import():
                     context=context,
                 )
                 results.append({"id": media_id, "src": delivery_url(uploaded["secure_url"])})
+                existing_ids.add(instagram_public_id)
             except Exception as exc:
                 failures.append({"id": media_id, "error": f"Cloudinary upload failed ({type(exc).__name__})."})
         _gallery_cache["at"] = 0
