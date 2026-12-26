@@ -175,3 +175,14 @@ If you change how `site.js` renders one of those blocks, change `ssr.py` to matc
 ## Gifting and FAQ
 - **Gifting** (admin → Gifting): gift boxes on `gifting.html`, a banner on the home page and a "Gifting" link in the menu, all only while **Show gift boxes** is on. Switched off, the page stays up with just the bulk-order box, so Google never finds a dead page. While it's on, the Google title becomes "<Title> in Pune | Dory's Bakehouse".
 - **FAQ** (admin → FAQ): questions at the bottom of the Custom cakes page. A question shows once its answer has no [brackets].
+
+## Import photos from Instagram
+
+The admin Gallery includes an **Import photos from Instagram** panel. It reads the most recent 50 posts from an Instagram Professional account, previews image posts and image slides from carousels, and copies selected images into the existing Cloudinary gallery. Videos and Reels are not imported. The import is capped at 20 selected images per operation.
+
+1. Use an Instagram **Business or Creator** account and configure Meta's Instagram API with Instagram Login for that account. Grant the `instagram_business_basic` permission.
+2. Add `INSTAGRAM_ACCESS_TOKEN` to the deployment's server-side environment variables. Optionally set `INSTAGRAM_GRAPH_VERSION` (default `v27.0`). Never put the token in frontend code, Git, or a committed `.env` file.
+3. Redeploy the application, open `/admin` → **Gallery**, select **Load latest Instagram photos**, choose the images you have rights to reuse, and select **Import selected photos**.
+4. Imported images are copied into the configured Cloudinary gallery folder. The gallery then displays them using the site's existing responsive image optimization and caption controls.
+
+Meta documentation: [Instagram API with Instagram Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login) · [Get media](https://developers.facebook.com/docs/instagram-platform/reference/instagram-user/media)
