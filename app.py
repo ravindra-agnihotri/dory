@@ -615,15 +615,16 @@ def instagram_media_import():
             # Cloudinary contextual metadata has a 255-character limit per asset.
             context = {"caption": caption[:220]} if caption else {"caption": "Instagram photo"}
 
-            public_id = f"{GALLERY_FOLDER}/instagram-{media_id}"
-            if any(asset["id"] == public_id for asset in cloud_gallery(refresh=True)):
+            instagram_public_id = f"instagram-{media_id}"
+            if any(asset["id"] == instagram_public_id or asset["id"].endswith("/" + instagram_public_id)
+                   for asset in cloud_gallery(refresh=True)):
                 failures.append({"id": media_id, "error": "This Instagram photo is already in the website gallery."})
                 continue
             try:
                 uploaded = cloudinary.uploader.upload(
                     item["media_url"],
                     folder=GALLERY_FOLDER,
-                    public_id=f"instagram-{media_id}",
+                    public_id=instagram_public_id,
                     overwrite=False,
                     context=context,
                 )
